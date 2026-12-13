@@ -2,7 +2,7 @@ use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use hopr_types::crypto::{
     keypairs::ChainKeypair,
     prelude::{Hash, Keypair},
-    vrf::derive_vrf_parameters,
+    vrf::{derive_vrf_parameters, derive_vrf_v},
 };
 
 // Avoid musl's default allocator due to degraded performance
@@ -32,6 +32,15 @@ pub fn vrf_bench(c: &mut Criterion) {
         let dst = Hash::create(&[b"dst"]);
         b.iter(|| {
             derive_vrf_parameters(hash, &ck, dst.as_ref()).unwrap();
+        })
+    });
+
+    group.bench_function("vrf_v_only_bench", |b| {
+        let ck = ChainKeypair::random();
+        let hash = Hash::create(&[b"test"]);
+        let dst = Hash::create(&[b"dst"]);
+        b.iter(|| {
+            derive_vrf_v(hash, &ck, dst.as_ref()).unwrap();
         })
     });
 }

@@ -352,6 +352,67 @@ pub fn derive_vrf_parameters<T: AsRef<[u8]>>(
     Ok(VrfParameters { V, h, s, A })
 }
 
+/// Computes only the pseudo-random point `V = a·B` of the VRF, as an uncompressed SEC1 point.
+///
+/// This is all that is needed to decide whether a ticket is winning. The full proof
+/// ([`derive_vrf_parameters`]) is only needed for tickets that are going to be redeemed.
+#[cfg(feature = "rust-ecdsa")]
+#[allow(non_snake_case)]
+pub fn derive_vrf_v<T: AsRef<[u8]>>(
+    msg: T,
+    chain_keypair: &ChainKeypair,
+    dst: &[u8],
+) -> crate::crypto::errors::Result<[u8; 65]> {
+    let chain_addr = chain_keypair.public().to_address();
+    let a: Scalar = chain_keypair.into();
+    let B = hash2curve::hash_from_bytes::<Secp256k1, ExpandMsgXmd<sha3::Keccak256>>(
+        &[chain_addr.as_ref(), msg.as_ref()],
+        &[dst],
+    )
+    .map_err(|_| CalculationError)?;
+    let V = (B * a).to_affine();
+    V.to_sec1_point(false)
+        .to_bytes()
+        .as_ref()
+        .try_into()
+        .map_err(|_| CalculationError)
+}
+
+/// Computes only the pseudo-random point `V = a·B` of the VRF, as an uncompressed SEC1 point.
+///
+/// This is all that is needed to decide whether a ticket is winning. The full proof
+/// ([`derive_vrf_parameters`]) is only needed for tickets that are going to be redeemed.
+#[cfg(not(feature = "rust-ecdsa"))]
+#[allow(non_snake_case)]
+pub fn derive_vrf_v<T: AsRef<[u8]>>(
+    msg: T,
+    chain_keypair: &ChainKeypair,
+    dst: &[u8],
+) -> Result<[u8; 65]> {
+    let chain_addr = chain_keypair.public().to_address();
+    let B = hash2curve::hash_from_bytes::<Secp256k1, ExpandMsgXmd<sha3::Keccak256>>(
+        &[chain_addr.as_ref(), msg.as_ref()],
+        &[dst],
+    )
+    .map_err(|_| CalculationError)?
+    .to_affine();
+
+    let a = secp256k1::Scalar::from_be_bytes(chain_keypair.secret().clone().into())
+        .map_err(|_| crate::crypto::errors::CryptoError::InvalidSecretScalar)?;
+
+    let B_pk = secp256k1::PublicKey::from_byte_array_uncompressed(
+        B.to_sec1_point(false)
+            .to_bytes()
+            .as_ref()
+            .try_into()
+            .map_err(|_| crate::crypto::errors::CryptoError::InvalidPublicKey)?,
+    )
+    .map_err(|_| crate::crypto::errors::CryptoError::InvalidPublicKey)?;
+
+    let V = B_pk.mul_tweak(&a).map_err(|_| CalculationError)?;
+    Ok(V.serialize_uncompressed())
+}
+
 #[cfg(test)]
 mod tests {
     use hex_literal::hex;
@@ -365,6 +426,14 @@ mod tests {
         static ref ALICE_ADDR: Address = ALICE.public().to_address();
 
         static ref TEST_MSG: [u8; 32] = hex!("8248a966b9215e154c8f673cb154da030916be3fb31af3b1220419a1c98eeaed");
+    }
+
+    #[test]
+    fn vrf_v_only_matches_full_derivation() -> anyhow::Result<()> {
+        let full = derive_vrf_parameters(*TEST_MSG, &ALICE, Hash::default().as_ref())?;
+        let v = derive_vrf_v(*TEST_MSG, &ALICE, Hash::default().as_ref())?;
+        assert_eq!(full.get_v_encoded_point().as_bytes(), &v[..]);
+        Ok(())
     }
 
     #[test]
