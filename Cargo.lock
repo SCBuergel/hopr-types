@@ -2788,7 +2788,7 @@ dependencies = [
 
 [[package]]
 name = "hopr-types"
-version = "7.0.0"
+version = "7.0.1"
 dependencies = [
  "aes",
  "anyhow",
