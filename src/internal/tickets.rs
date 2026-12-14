@@ -1086,41 +1086,24 @@ impl AcknowledgedTicket {
             return Err(errors::CoreTypesError::LoopbackTicket);
         }
 
-        // Deciding whether the ticket wins needs only the VRF point V. The full proof
-        // (three more curve multiplications) is computed for winning tickets only.
-        let v = derive_vrf_v(
+        // Deciding whether the ticket wins needs only the VRF point V. The rest of the proof
+        // (three more curve multiplications) is computed for winning tickets only, on the
+        // same V, so V is computed exactly once per ticket.
+        let vrf_params = derive_vrf_parameters_if(
             self.ticket.verified_hash(),
             chain_keypair,
             domain_separator.as_ref(),
-        )?;
-
-        if !check_ticket_win_v(
-            self.ticket.verified_hash(),
-            self.ticket.verified_signature(),
-            &self.ticket.win_prob(),
-            &self.response,
-            &v,
-        ) {
-            return Err(CoreTypesError::TicketNotWinning);
-        }
-
-        let vrf_params = derive_vrf_parameters(
-            self.ticket.verified_hash(),
-            chain_keypair,
-            domain_separator.as_ref(),
-        )?;
-
-        // The returned proof must itself win, as the contract will check exactly this proof.
-        // This guards against the two derivations of V ever diverging.
-        if !check_ticket_win(
-            self.ticket.verified_hash(),
-            self.ticket.verified_signature(),
-            &self.ticket.win_prob(),
-            &self.response,
-            &vrf_params,
-        ) {
-            return Err(CoreTypesError::TicketNotWinning);
-        }
+            |v| {
+                check_ticket_win_v(
+                    self.ticket.verified_hash(),
+                    self.ticket.verified_signature(),
+                    &self.ticket.win_prob(),
+                    &self.response,
+                    v,
+                )
+            },
+        )?
+        .ok_or(CoreTypesError::TicketNotWinning)?;
 
         Ok(RedeemableTicket {
             ticket: self.ticket,
