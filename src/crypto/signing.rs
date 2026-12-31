@@ -84,8 +84,26 @@ impl EcdsaEngine for K256EcdsaSigningEngine {
 /// a signature. With this interval, at most that many nonce multiplications of a thread share
 /// one blinding. `1` re-randomizes before every signature.
 ///
+/// Threat model: an attacker who can measure a side channel of that multiplication (timing,
+/// power, electromagnetic or microarchitectural leakage) on the machine that signs. The
+/// multiplication is constant-time either way; the blinding only makes what still leaks harder
+/// to combine across signatures, and with an interval above `1` up to that many signatures can
+/// be combined under one blinding. The seed is fresh random bytes, not the secret key XORed
+/// with the message as in `secp256k1`'s own signing call.
+///
+/// The cost of renewing is spread over the interval, so it falls as `1/interval`: about 6 % of
+/// a re-randomization per signature at 16, 3 % at 32 and 1.6 % at 64. Most of the saving is
+/// therefore reached well below 64; 64 is the value that was measured under load, smaller
+/// intervals were not measured separately.
+///
 /// The context is the thread's, so anything else that re-randomizes it on the same thread,
-/// such as [`PublicKey::from_privkey`], renews the blinding earlier.
+/// such as [`PublicKey::from_privkey`], renews the blinding earlier. Do not count on that for
+/// the threads that process packets: the per-packet challenges are derived with
+/// [`PublicKey::from_privkey_no_rerandomize`], which leaves the context alone, so there this
+/// interval is the only periodic renewal.
+///
+/// On a debug build with the `fixed-rng` feature the random bytes are deterministic, and so is
+/// the blinding. That feature is for tests only and insecure as a whole.
 const SIGNATURES_PER_CONTEXT_RERANDOMIZATION: u32 = 64;
 const _: () = assert!(SIGNATURES_PER_CONTEXT_RERANDOMIZATION.is_power_of_two());
 
@@ -113,11 +131,14 @@ impl EcdsaEngine for NativeEcdsaSigningEngine {
         // as much as the signature itself. Re-blind before the first signature of a thread and before
         // every `SIGNATURES_PER_CONTEXT_RERANDOMIZATION`-th one after it instead, with fresh
         // random bytes. The signature itself is the same RFC 6979 one.
+        // The counter advances only after the re-blinding has happened: if it panics and the
+        // panic is caught, the next signature on this thread tries again instead of running up
+        // to a whole interval on the old (or the fixed default) blinding.
         let count = SIGNATURES.get();
-        SIGNATURES.set(count.wrapping_add(1));
         if count.is_multiple_of(SIGNATURES_PER_CONTEXT_RERANDOMIZATION) {
             secp256k1::rerandomize_global_context(&crate::crypto_random::random_bytes::<32>());
         }
+        SIGNATURES.set(count.wrapping_add(1));
 
         let msg = secp256k1::Message::from_digest(hash.into());
         let mut raw = secp256k1::ffi::recovery::RecoverableSignature::new();
