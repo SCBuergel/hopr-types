@@ -307,6 +307,12 @@ impl OffchainSignature {
         // Clamps and reduces the scalar exactly as a single signature does; zeroized on drop.
         let expanded_sk = ed25519_dalek::hazmat::ExpandedSecretKey::from_bytes(expanded);
 
+        // What follows is a copy of the arithmetic of `ExpandedSecretKey::raw_sign_byupdate` of
+        // ed25519-dalek 3.0.0 (`src/signing.rs`, reached through `hazmat::raw_sign`), with the
+        // compression of `R` moved out of the loop. Compare it with that function again when the
+        // dependency is updated; the test `offchain_signatures_must_equal_the_reference_implementation`
+        // only catches a difference in the result.
+        //
         // r = H(prefix || msg), R = r * B (constant-time fixed-base multiplication, as in `raw_sign`)
         let mut nonces = Vec::with_capacity(msgs.len());
         let mut commitments = Vec::with_capacity(msgs.len());
