@@ -1249,8 +1249,11 @@ impl PublicKey {
             }
             // The context is per thread and starts out with libsecp256k1's fixed default blinding
             // (this crate does not enable secp256k1's `rand` feature), so blind it once per thread.
-            if !CONTEXT_BLINDED.replace(true) {
+            // The flag is set only after the blinding has happened: if it panics and the panic is
+            // caught, the next call on this thread tries again instead of staying on the default.
+            if !CONTEXT_BLINDED.get() {
                 secp256k1::rerandomize_global_context(&crate::crypto_random::random_bytes::<32>());
+                CONTEXT_BLINDED.set(true);
             }
 
             // SAFETY: `ctx` is the thread's context, valid for the duration of the closure, during
